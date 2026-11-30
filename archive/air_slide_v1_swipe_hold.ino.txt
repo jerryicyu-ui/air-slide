@@ -1,0 +1,176 @@
+/*
+ * 隔空簡報翻頁器（AMB82-MINI + HC-SR04 超音波）
+ *
+ * 超音波模組平放在桌上、朝上。手在上方揮動來翻頁：
+ *   - 手快速揮過（停留 0.08～1 秒）→ 下一頁（NEXT）
+ *   - 手停在上方 1.5 秒            → 上一頁（PREV）
+ *   - 停留 1～1.5 秒後移開          → 不明確，忽略
+ * 觸發後冷卻 0.5 秒，避免一次手勢翻兩頁；兩次手勢間隔約 1 秒即可。
+ * 手勢從 USB 序列埠送到電腦，由 scripts/slide_control.ps1 對簡報送出 → / ← 鍵。
+ *
+ * 序列埠（115200）輸出：
+ *   D,時間ms,距離cm,狀態          ← 每筆量測
+ *   EVENT,GESTURE,NEXT|PREV,時間ms,手停留ms
+ *   EVENT,IGNORED,時間ms,手停留ms  ← 不明確的手勢
+ *
+ * 接線（模組以 3.3 V 供電，Echo 也是 3.3 V，可直接接）：
+ *   HC-SR04 VCC → VDD33，GND → GND，Trig → D1，Echo → D2
+ */
+
+// ---- 腳位 ----
+constexpr int TRIG_PIN = 1;    // D1
+constexpr int ECHO_PIN = 2;    // D2
+constexpr int PIN_NEXT_LED = LED_G;
+constexpr int PIN_PREV_LED = LED_B;
+
+// ---- 手勢規則 ----
+constexpr float HAND_CM = 25.0f;              // 小於此距離視為「手在上方」
+constexpr unsigned long SWIPE_MIN_MS = 80;    // 太短的視為雜訊
+constexpr unsigned long SWIPE_MAX_MS = 1000;  // 1 秒內移開 → 下一頁
+constexpr unsigned long HOLD_MS = 1500;       // 停留 1.5 秒 → 上一頁
+constexpr unsigned long COOLDOWN_MS = 500;    // 觸發後冷卻（手移開約 0.2 秒＋冷卻 0.5 秒，間隔 1 秒的連續手勢都抓得到）
+constexpr int RELEASE_READINGS = 2;           // 連續 2 筆沒看到手才算移開（避免單次漏測）
+constexpr unsigned long TIMEOUT_US = 30000;   // 約 5 m 來回
+constexpr int SAMPLES = 3;                    // 每筆量 3 次，取最近的一次
+constexpr unsigned long SAMPLE_GAP_MS = 5;    // 縮短間隔，提高時間解析度
+constexpr unsigned long FLASH_MS = 400;
+
+enum State { IDLE, HAND, WAIT_RELEASE, COOLDOWN };
+const char* const STATE_NAMES[] = {"IDLE", "HAND", "WAIT_RELEASE", "COOLDOWN"};
+
+State state = IDLE;
+unsigned long handSinceMs = 0;
+unsigned long cooldownUntilMs = 0;
+int farReadings = 0;
+int nextCount = 0;
+int prevCount = 0;
+int ignoredCount = 0;
+unsigned long flashUntilMs = 0;
+int flashPin = -1;
+
+// 浮點數轉成「整數.一位小數」字串（不依賴 printf 的 %f）
+const char* fmt1(float v, char* buf)
+{
+    if (v < 0) {
+        strcpy(buf, "-1.0");
+        return buf;
+    }
+    const long t = (long)(v * 10 + 0.5f);
+    sprintf(buf, "%ld.%ld", t / 10, t % 10);
+    return buf;
+}
+
+float readOnceCm()
+{
+    digitalWrite(TRIG_PIN, LOW);
+    delayMicroseconds(2);
+    digitalWrite(TRIG_PIN, HIGH);
+    delayMicroseconds(10);
+    digitalWrite(TRIG_PIN, LOW);
+    const unsigned long duration = pulseIn(ECHO_PIN, HIGH, TIMEOUT_US);
+    if (duration == 0) {
+        return -1;    // 沒收到回波（上方沒有東西，或太遠）
+    }
+    return duration * 0.0343f / 2.0f;    // 音速 343 m/s，來回除以 2
+}
+
+// 量 SAMPLES 次，回傳最近的那一次；全部量不到才回傳 -1。
+// 初測（T1）原本取中位數：手快速揮過時，3 次裡常常只有 1 次碰到手，
+// 中位數會把它當成雜訊濾掉，10 次揮手漏掉 3 次。改成「只要有 1 次看到手就算」。
+float readNearestCm()
+{
+    float nearest = -1;
+    for (int i = 0; i < SAMPLES; i++) {
+        const float d = readOnceCm();
+        if (d > 0 && (nearest < 0 || d < nearest)) {
+            nearest = d;
+        }
+        delay(SAMPLE_GAP_MS);
+    }
+    return nearest;
+}
+
+void fireGesture(const char* name, int pin, unsigned long now, unsigned long held)
+{
+    printf("EVENT,GESTURE,%s,%lu,%lu\r\n", name, now, held);
+    flashPin = pin;
+    flashUntilMs = now + FLASH_MS;
+}
+
+void updateState(unsigned long now, float cm)
+{
+    const bool hand = (cm > 0 && cm < HAND_CM);
+    farReadings = hand ? 0 : farReadings + 1;
+    const bool released = farReadings >= RELEASE_READINGS;
+
+    switch (state) {
+    case IDLE:
+        if (hand) {
+            state = HAND;
+            handSinceMs = now;
+        }
+        break;
+    case HAND: {
+        const unsigned long held = now - handSinceMs;
+        if (hand && held >= HOLD_MS) {
+            prevCount++;
+            fireGesture("PREV", PIN_PREV_LED, now, held);
+            state = WAIT_RELEASE;
+        } else if (released) {
+            if (held >= SWIPE_MIN_MS && held <= SWIPE_MAX_MS) {
+                nextCount++;
+                fireGesture("NEXT", PIN_NEXT_LED, now, held);
+            } else {
+                ignoredCount++;
+                printf("EVENT,IGNORED,%lu,%lu\r\n", now, held);
+            }
+            state = COOLDOWN;
+            cooldownUntilMs = now + COOLDOWN_MS;
+        }
+        break;
+    }
+    case WAIT_RELEASE:
+        if (released) {
+            state = COOLDOWN;
+            cooldownUntilMs = now + COOLDOWN_MS;
+        }
+        break;
+    case COOLDOWN:
+        if ((long)(now - cooldownUntilMs) >= 0 && !hand) {
+            state = IDLE;
+        }
+        break;
+    }
+}
+
+void updateLeds(unsigned long now)
+{
+    const bool flashing = (long)(flashUntilMs - now) > 0;
+    const bool blink = (now / 100) % 2;
+    // 平常：手在上方時綠燈恆亮（讓使用者知道有偵測到）；觸發時對應的燈快閃
+    digitalWrite(PIN_NEXT_LED, flashing ? (flashPin == PIN_NEXT_LED && blink) : (state == HAND));
+    digitalWrite(PIN_PREV_LED, flashing ? (flashPin == PIN_PREV_LED && blink) : LOW);
+}
+
+void setup()
+{
+    Serial.begin(115200);
+    pinMode(TRIG_PIN, OUTPUT);
+    pinMode(ECHO_PIN, INPUT);
+    pinMode(PIN_NEXT_LED, OUTPUT);
+    pinMode(PIN_PREV_LED, OUTPUT);
+    digitalWrite(TRIG_PIN, LOW);
+    delay(500);
+    Serial.println("==== Air slide (HC-SR04) ====");
+    Serial.println("swipe = NEXT, hold 1.5 s = PREV");
+}
+
+void loop()
+{
+    const float cm = readNearestCm();
+    const unsigned long now = millis();
+    updateState(now, cm);
+    updateLeds(now);
+    char b[16];
+    printf("D,%lu,%s,%s\r\n", now, fmt1(cm, b), STATE_NAMES[state]);
+}

@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>隔空簡報翻頁器 實作報告</title>
+<style>
+  @page { size: A4; margin: 15mm 16mm; }
+  :root { --ink: #1d2433; --muted: #5b6475; --line: #c9d0dc; --accent: #2a5db0; --soft: #eef3fb; --todo: #b3261e; }
+  body { font-family: "Microsoft JhengHei", "Noto Sans TC", sans-serif; color: var(--ink); background: #fff; font-size: 10pt; line-height: 1.5; margin: 0; }
+  h1 { font-size: 19pt; margin: 0 0 2mm; }
+  h2 { font-size: 13pt; color: var(--accent); border-bottom: 1.5px solid var(--accent); padding-bottom: 1mm; margin: 6mm 0 3mm; }
+  h3 { font-size: 11pt; margin: 4mm 0 1.5mm; }
+  p { margin: 1.5mm 0; }
+  ul, ol { margin: 1mm 0; padding-left: 6mm; }
+  li { margin: .6mm 0; }
+  table { width: 100%; border-collapse: collapse; margin: 2mm 0; font-size: 9.5pt; }
+  th, td { border: 1px solid var(--line); padding: 1.4mm 2mm; vertical-align: top; text-align: left; }
+  th { background: var(--soft); }
+  code { font-family: Consolas, monospace; font-size: 9pt; }
+  .sub { color: var(--muted); }
+  .todo { color: var(--todo); font-weight: bold; }
+  .box { border: 1px solid var(--line); border-radius: 2mm; padding: 2mm 3mm; background: #fafbfd; }
+  .center { text-align: center; }
+  .good { background: #e3f4e8; }
+  .bad { background: #fde8e6; }
+  .page-break { break-before: page; }
+  h2, h3 { break-after: avoid; } table, figure, svg { break-inside: avoid; }
+  svg text { font-family: "Microsoft JhengHei", sans-serif; }
+</style>
+</head>
+<body>
+
+<h1>隔空簡報翻頁器：手往下壓就翻頁</h1>
+<p class="sub">物聯網概論與應用｜超音波模組創意發想 實作報告｜平台：Ameba AMB82-MINI＋HC-SR04</p>
+
+<table>
+  <tr><th style="width:24%">成員</th><td>余易謙 61475075H、沈子淵 61475005H、徐子豪 61475021H</td></tr>
+  <tr><th>GitHub</th><td class="todo">【待填】</td></tr>
+  <tr><th>展示影片（YouTube）</th><td class="todo">【待填】</td></tr>
+</table>
+
+<h2>一、創意發想與應用情境</h2>
+<div class="box">
+  <p><b>問題：</b>上台報告時，講者常常要走回電腦按鍵盤，或一手拿著翻頁遙控器；遙控器沒電、忘了帶、和別組交接時找不到，都很常見。</p>
+  <p><b>構想：</b>把一顆超音波模組平放在講台上、朝上。講者把手伸到模組上方，<b>往下壓就翻到下一頁</b>，<b>往上抬就回到上一頁</b>，不用拿任何東西，也不用碰電腦。</p>
+  <p><b>創意點：</b>超音波模組通常只拿來「量距離」，本作業利用<b>距離隨時間的變化方向</b>判斷手勢，只用一顆感測器就做出兩種非接觸式控制。</p>
+  <p><b>應用延伸：</b>同樣的手勢判斷也能用在廚房看食譜翻頁（手髒不想碰平板）、醫療或實驗室等需要避免接觸的場所。</p>
+</div>
+
+<h2>二、感測器介紹：HC-SR04</h2>
+<h3>量測原理</h3>
+<p>模組上一顆換能器發射 40 kHz 超音波，另一顆接收回波。控制板在 Trig 腳送出 10 µs 的高電位脈波觸發一次量測，模組發出 8 個超音波脈衝後把 Echo 腳拉高，收到回波時拉低。Echo 高電位的時間就是聲波來回的時間：</p>
+<p class="center"><b>距離（cm）＝ Echo 高電位時間（µs）× 0.0343 ÷ 2</b>　（音速 343 m/s，來回除以 2）</p>
+
+<h3>規格</h3>
+<table>
+  <tr><th style="width:30%">項目</th><th>規格</th></tr>
+  <tr><td>工作電壓／電流</td><td>DC 5 V（規格書標示）／約 15 mA；本組實測以 3.3 V 供電也能正常量測（見第三節）</td></tr>
+  <tr><td>超音波頻率</td><td>40 kHz</td></tr>
+  <tr><td>量測範圍</td><td>2 cm – 400 cm</td></tr>
+  <tr><td>量測角度</td><td>約 15°</td></tr>
+  <tr><td>觸發訊號</td><td>Trig：10 µs 高電位脈波</td></tr>
+  <tr><td>輸出訊號</td><td>Echo：高電位脈波，寬度與距離成正比，電壓與供電電壓相同</td></tr>
+</table>
+<p class="sub">資料來源：HC-SR04 Ultrasonic Ranging Module 規格書（ElecFreaks）。</p>
+
+<h2>三、接線圖</h2>
+<div class="center">
+<svg viewBox="0 0 680 270" width="100%" style="max-height:85mm" xmlns="http://www.w3.org/2000/svg">
+  <g font-size="12" fill="#1d2433" stroke="#1d2433" stroke-width="1.3">
+    <rect x="20" y="30" width="180" height="210" rx="8" fill="#eef3fb"/>
+    <text x="110" y="54" text-anchor="middle" stroke="none" font-weight="bold">HC-SR04（平放、朝上）</text>
+    <circle cx="75" cy="90" r="20" fill="#fff"/><circle cx="145" cy="90" r="20" fill="#fff"/>
+    <text x="40" y="146" stroke="none">VCC</text>
+    <text x="40" y="176" stroke="none">Trig</text>
+    <text x="40" y="206" stroke="none">Echo</text>
+    <text x="40" y="232" stroke="none">GND</text>
+    <rect x="480" y="30" width="180" height="210" rx="8" fill="#e3f4e8"/>
+    <text x="570" y="54" text-anchor="middle" stroke="none" font-weight="bold">AMB82-MINI</text>
+    <text x="580" y="146" stroke="none">VDD33</text>
+    <text x="580" y="176" stroke="none">D1</text>
+    <text x="580" y="206" stroke="none">D2</text>
+    <text x="580" y="232" stroke="none">GND</text>
+    <text x="570" y="88" text-anchor="middle" stroke="none" font-size="10.5">LED_G／LED_B（板上內建）</text>
+    <text x="570" y="106" text-anchor="middle" stroke="none" font-size="10.5">USB → 電腦</text>
+    <line x1="200" y1="142" x2="575" y2="142" stroke="#c0392b" stroke-width="2"/>
+    <line x1="200" y1="172" x2="575" y2="172" stroke="#d68910" stroke-width="2"/>
+    <line x1="200" y1="202" x2="575" y2="202" stroke="#2a5db0" stroke-width="2"/>
+    <line x1="200" y1="228" x2="575" y2="228" stroke-width="2.5"/>
+    <text x="390" y="136" text-anchor="middle" stroke="none" font-size="10.5">3.3 V 供電</text>
+    <text x="390" y="166" text-anchor="middle" stroke="none" font-size="10.5">觸發脈波（AMB82 → 模組）</text>
+    <text x="390" y="196" text-anchor="middle" stroke="none" font-size="10.5">回波脈波 3.3 V（模組 → AMB82）</text>
+    <text x="390" y="222" text-anchor="middle" stroke="none" font-size="10.5">共地</text>
+  </g>
+</svg>
+</div>
+<div class="box">
+  <p><b>電壓相容性：</b>HC-SR04 規格書標示 5 V 供電，Echo 輸出電壓等於供電電壓；AMB82-MINI 的 GPIO 是 3.3 V，直接接 5 V 訊號可能損壞腳位。本組選擇<b>以 AMB82 的 VDD33（3.3 V）供電</b>，Echo 輸出也只有 3.3 V，可以直接連接、不需要分壓電阻。實測確認：模組朝上時穩定量到約 198 cm 的天花板，手在上方時量到 5–17 cm，3.3 V 供電可以正常使用。若模組在 3.3 V 下無法運作，則需改接 5 V，並在 Echo 與 D2 之間以 1 kΩ／2 kΩ 分壓。</p>
+  <p><b>腳位選擇：</b>D1、D2 是一般 GPIO，不與攝影機或 USB 序列埠衝突。</p>
+</div>
+<figure style="margin:3mm 0 0;text-align:center">
+  <img src="images/wiring.jpg" alt="實際接線" style="width:70mm;border:1px solid var(--line);border-radius:2mm">
+  <figcaption class="sub" style="font-size:9pt;margin-top:1mm">實際接線：HC-SR04 插在麵包板上，以杜邦線接到 AMB82-MINI 的 VDD33、GND、D1、D2；開發板以 USB 接電腦</figcaption>
+</figure>
+
+<h2 class="page-break">四、程式設計</h2>
+<p>系統分成兩部分：開發板負責量測與判斷手勢，電腦負責翻頁。</p>
+<table>
+  <tr><th style="width:26%">檔案</th><th>功能</th></tr>
+  <tr><td><code>air_slide/air_slide.ino</code><br>（AMB82，Arduino）</td><td>每約 50 ms 量測一次距離、判斷手勢、控制 LED，從 USB 序列埠輸出距離與手勢事件（<code>EVENT,GESTURE,NEXT</code> 等）。不需要額外函式庫。</td></tr>
+  <tr><td><code>scripts/slide_control.ps1</code><br>（電腦，PowerShell）</td><td>讀取序列埠，收到 NEXT 送出 → 鍵、PREV 送出 ← 鍵給最前面的視窗（PowerPoint、PDF 皆可）；每個手勢記錄到 CSV。加 <code>-NoKeys</code> 只記錄不翻頁，用於測試。</td></tr>
+</table>
+
+<h3>手勢判斷（最終版 v2：上下方向）</h3>
+<p>以手<b>剛進入偵測範圍（40 cm 內）時的距離</b>為起點，之後距離只要往下或往上變化超過 8 cm，就立刻觸發：</p>
+<table>
+  <tr><th style="width:20%">狀態</th><th style="width:42%">條件</th><th>動作</th></tr>
+  <tr><td>IDLE 等待</td><td>距離 &lt; 40 cm</td><td>記錄起點距離，進入 HAND</td></tr>
+  <tr><td rowspan="3">HAND 手在上方</td><td>距離比起點<b>小</b> 8 cm 以上（手往下壓）</td><td><b>下一頁</b>，綠燈快閃</td></tr>
+  <tr><td>距離比起點<b>大</b> 8 cm 以上（手往上抬）</td><td><b>上一頁</b>，藍燈快閃</td></tr>
+  <tr><td>手離開或 3 秒內移動不足 8 cm</td><td>不明確，忽略</td></tr>
+  <tr><td>WAIT_RELEASE</td><td>觸發後等手離開偵測範圍</td><td>同一次手勢不會重複觸發</td></tr>
+  <tr><td>COOLDOWN 冷卻</td><td>手離開後 0.5 秒</td><td>冷卻中手又出現，會重新等它離開</td></tr>
+</table>
+
+<h3>其他設計</h3>
+<ul>
+  <li><b>確認手已離開：</b>連續 2 筆量不到手才算離開，避免單次漏測。</li>
+  <li><b>逾時處理：</b><code>pulseIn</code> 設 30 ms 逾時，上方沒有東西時程式不會卡住。</li>
+  <li><b>取最近值：</b>每筆量 3 次取最近的一次，快速移動的手也抓得到（依 v1 測試結果修改，見第五節）。</li>
+</ul>
+
+<h3>開發過程：兩個版本</h3>
+<table>
+  <tr><th style="width:14%">版本</th><th style="width:38%">手勢</th><th>修改原因</th></tr>
+  <tr><td>v1</td><td>手揮過（1 秒內離開）＝下一頁；手停留 1.5 秒＝上一頁</td><td>最初的設計</td></tr>
+  <tr><td>v1 改進</td><td>同上，判斷方式由「3 次取中位數」改為「3 次取最近值」</td><td>T1 發現快速揮過會被中位數濾掉（7/10）</td></tr>
+  <tr><td><b>v2（最終）</b></td><td>手往下壓＝下一頁；手往上抬＝上一頁</td><td>T2 發現停留時手稍微偏移，會被誤判成下一頁，翻錯頁</td></tr>
+</table>
+<p class="sub">v1 程式保存在 <code>archive/air_slide_v1_swipe_hold.ino.txt</code>。</p>
+
+<h2 class="page-break">五、測試結果</h2>
+<p>測試方法：以 <code>slide_control.ps1 -NoKeys</code> 記錄開發板送出的每個手勢事件，與實際操作次數比對。每項操作 10 次，動作間隔約 1–2 秒。原始紀錄在 GitHub 的 <code>test-data/</code>（檔名以 <code>v1_</code>、<code>v2_</code> 區分版本）。</p>
+
+<h3>總表</h3>
+<table class="center">
+  <tr><th>測試</th><th>v1（揮過／停留）</th><th>v2（上下方向，最終版）</th></tr>
+  <tr><td>T1 下一頁</td><td>初版 7/10 → 改進後 <b>10/10</b></td><td>7/10（3 次未觸發，<b>0 次翻錯</b>）</td></tr>
+  <tr><td>T2 上一頁</td><td class="bad">8/10（<b>2 次翻錯成下一頁</b>）</td><td class="good"><b>10/10</b></td></tr>
+  <tr><td>T3 誤觸（旁邊打字、拿東西 30 秒）</td><td>0 次</td><td>0 次</td></tr>
+  <tr><td>翻錯方向的總次數</td><td class="bad">2 / 20</td><td class="good"><b>0 / 20</b></td></tr>
+</table>
+
+<h3>v1 的問題與修改</h3>
+<ul>
+  <li><b>T1 初版只有 7/10：</b>漏掉的 3 次在紀錄中完全沒出現，連「手出現」都沒偵測到。手快速揮過時只在偵測範圍內停留約 0.1–0.2 秒，而初版每筆要量 3 次（約 0.1 秒），常常只有 1 次碰到手，中位數把它當成雜訊濾掉。改成「3 次中只要有 1 次看到手就算」後，重測 10/10（手停留 110–230 ms），T3 也確認沒有因此誤觸。</li>
+  <li><b>T2 有 2 次翻錯頁：</b>這 2 次手只停留 0.26 秒和 0.41 秒就被判定為離開，被當成「揮過」而翻到下一頁。HC-SR04 的量測角度只有約 15°，手在 10–15 cm 高時偵測範圍只有幾公分寬，手稍微晃動就會離開範圍。用「停留時間」區分兩種手勢，容易因為手不穩而誤判。</li>
+</ul>
+
+<h3>v2 的結果分析</h3>
+<ul>
+  <li><b>T2 上一頁 10/10：</b>改用「距離變大」判斷後，手往上抬的方向非常明確，10 次全部正確，從進入到觸發只要 0.12–0.34 秒。</li>
+  <li><b>T1 下一頁 7/10，3 次未觸發：</b>這 3 次手都在範圍內停留約 0.5 秒，但距離變化不到 8 cm 就離開了。推測是手伸進來的位置已經偏低，往下壓的空間不夠。改善方向：使用時手從較高處（約 30 cm）開始，或把移動門檻由 8 cm 降到 6 cm（需再測試是否增加誤觸）。</li>
+  <li><b>最重要的改進是「不會翻錯頁」：</b>v2 的失敗都是「沒有反應」，講者再做一次就好；v1 的失敗是「翻錯方向」，上台時會打斷報告。因此雖然 v2 的 T1 成功率較低，本組仍選擇 v2 作為最終版本。</li>
+  <li><b>誤觸 0 次：</b>模組朝上，正上方平常只有天花板（約 198 cm），遠大於 40 cm 的範圍；旁邊的動作不在偵測範圍內。</li>
+</ul>
+
+<h3>開發過程中的觀察</h3>
+<ul>
+  <li>一開始接線有誤時，序列埠讀到的距離全部是「無回波」（-1）；重新接線後才讀到正確距離。程式的逾時處理讓沒有回波時不會卡住，而是持續回報 -1，方便判斷是硬體問題。</li>
+  <li>錄製展示影片時，拍攝接線的過程中手在模組附近移動，也被判斷成手勢。實際使用時，模組附近不要放常需要伸手拿的物品。</li>
+</ul>
+
+<h2>六、心得</h2>
+<p class="todo">【待組員撰寫】每位組員的心得請自己寫：遇到的問題、怎麼解決、學到什麼。</p>
+
+<h2>七、AI 使用紀錄</h2>
+<table>
+  <tr><th style="width:24%">項目</th><th>說明</th></tr>
+  <tr><td>使用的工具</td><td>Claude（Anthropic），在 VS Code 中使用</td></tr>
+  <tr><td>協助的部分</td><td>手勢判斷程式、電腦端翻頁腳本、測試記錄方式、報告架構與接線圖初稿</td></tr>
+  <tr><td>本組決定的部分</td><td>題目（從多個構想中選定簡報翻頁）、以 3.3 V 供電的接法、測試項目、依測試結果改成上下方向手勢、選擇 v2 為最終版本</td></tr>
+  <tr><td>如何驗證</td><td>
+    <ol>
+      <li>用 Arduino CLI 編譯確認沒有錯誤，再燒錄到開發板</li>
+      <li>先看序列埠的原始距離：沒有手時應量到天花板、手放上去時應量到十幾公分，確認接線與 3.3 V 供電可用</li>
+      <li>每個版本都以 T1–T3 逐次操作，對照程式記錄的手勢事件計算成功率</li>
+      <li>AI 寫的初版程式在 T1 只有 7/10、T2 會翻錯頁，都是實測才發現；本組依測試結果分析原因後修改，並保留每個版本的原始測試紀錄</li>
+    </ol>
+  </td></tr>
+</table>
+
+</body>
+</html>
